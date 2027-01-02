@@ -1,93 +1,103 @@
 # Kalshi KXBTC15M harness changelog
 
-This records the harness rules for the agent-rsi experiment on Kalshi's 15-minute Bitcoin contracts (KXBTC15M), from v1 through v4, plus the planned v5 changes. All runs are paper trading. Each bot, Codex and Gemini, starts with $5,000 of virtual cash. The bots are isolated from each other, use read-only market data, and have no order routing to a broker. Every dollar figure below is simulated. Times are America/Chicago (CT).
+Live page: [rsi-agent-loop](https://rsi-agent-loop.apps.grok.bot) (public, updates live).
 
-| Version | Status | Main change |
+**Status:** v4 is running; v5 is planned and not built. Snapshot as of Jan 1, 2027, 8:53 PM CT.
+
+All runs are paper trading on Kalshi's 15-minute Bitcoin contracts (KXBTC15M). Every dollar figure is simulated. Times are America/Chicago (CT).
+
+## v4 (current, running)
+
+v4 started fresh on Jan 1, 2027: Codex began trading at about 6:21 PM CT and Gemini joined at 7:53 PM CT after its usage quota reset. It kept the v3 rules and fixed the shadow-judging bug in commit `ce9b141`. A dry check before launch confirmed that both rejection and promotion work.
+
+### Environment and execution
+
+- **Environment:** Two isolated bots, Codex and Gemini, each start with $5,000 of virtual cash. There is no order routing to a broker. Each bot writes its own Python strategy with `decide(state)`, called every 30 seconds, and optional `on_fill` and `on_settle` hooks. The bot chooses its own prices, entries, stops and exits. The harness imposes no stop-loss, take-profit or daily loss halt. Limits are 10 contracts per order and 20 combined YES and NO contracts per market; short selling is not allowed, and cash cannot go negative.
+- **Models:** Codex uses gpt-6.3-astra at max effort. Gemini uses gemini-helium-xhigh at xhigh effort. The models write and revise strategies; between model calls, the strategy code trades on its own. If a bot hits a usage limit, it checkpoints and waits while the other bot continues.
+- **Data:** All 11,491 KXBTC15M contracts from Sep 1 to Dec 31, 2026, replayed in chronological order. Each bot writes its initial strategy from an August 2026 summary. Only Kalshi contract data is available: strike, times, completed bid/ask candles, the last 200 trades, and up to 20 recently settled markets. There is no outside BTC spot feed. A lookahead guard blocks future data, and the current market's result is hidden until settlement.
+- **Fills:** Orders become active after 1 second. A buy fills only when a non-block trade prints strictly below the limit, and a sell only when one prints strictly above it. Partial fills are allowed up to the traded volume, and that volume is not reused across orders. Open positions settle at $1 or $0 when the market closes.
+- **Fees:** All fills are billed as maker orders. The Kalshi maker fee is $0, and each contract pays a $0.02 commission ($0.01 clearing plus $0.01 exchange). The fee schedule also defines a Kalshi taker fee of 0.07 × C × P × (1 − P), rounded up to the cent, but v4 fills are passive. Settlement is free.
+- **Sandbox:** Each bot has a separate process and a 0700 folder for its account, memory, registry and checkpoints, with a path guard before every model call. Both bots run as the same operating-system user. Strategy code is checked before loading and runs in a restricted subprocess with no file or network access; only `collections`, `math`, `numpy` and `statistics` can be imported. Code and persistent strategy state are each limited to 64 KB. Each call is limited to 0.25 seconds of CPU time and 0.5 seconds of wall time; an exception or timeout produces no action and counts as a harness fault. Model calls run in fresh temporary directories with tools disabled.
+
+### Learning loop
+
+- **Postmortem trigger:** Checked after every market. When net P&L after fees since the start, or since the last loss postmortem, reaches −$50 or worse, a postmortem runs at the end of that simulated day. It covers all losing markets in that period, after which the baseline resets to the current cash. A harness fault also triggers a day-end postmortem. The model is shown the 35 worst losses plus any harness faults; other losses are summarized in aggregate.
+- **Postmortem routing:** Model lessons become memory rules. Harness issues are recorded as code guards. Algorithm issues register at most one candidate per postmortem batch. A postmortem never changes the active strategy directly.
+- **Periodic proposals:** At day end, if two or more simulated days have passed since the last proposal and a shadow slot is free, the bot proposes another candidate. A postmortem that produces a candidate resets this counter and skips the periodic proposal for that day.
+- **Memory:** At most 3 new, deduplicated lessons per postmortem and 20 active rules per bot. Older, duplicate and generic rules are archived. Active rules are passed to the strategy and to later model calls.
+- **Shadow tests:** Each proposal is registered before testing in a hash-chained registry, with the bot's chosen `kind`, its own `pass_line` (minimum total dollar improvement), a prediction and a worst case. A registered pass line can only be raised. Each bot runs up to 3 concurrent shadow tests; additional proposals wait in a queue. The candidate and a copy of the incumbent run on the same next 500 markets, with separate virtual accounts, and are scored on per-market P&L after fees.
+- **After a verdict:** The first promoted candidate becomes the active strategy. All other active shadow tests are discarded because they were compared against the previous incumbent. Freed slots are filled from the queue.
+
+### Judging
+
+The bot labels each of its own proposals as `improve` or `cut_risk`. The harness uses that label without checking it, and applies only the corresponding test.
+
+| Check | `improve` | `cut_risk` |
 |---|---|---|
-| v1 (version A) | Finished | Monthly tuning of a fixed 14-setting template |
-| v2 | Stopped; archived as invalid | agent-rsi loop with forward shadow tests and loss postmortems |
-| v3 | Finished; invalid as a learning test | Bot-written strategy code in a restricted sandbox |
-| v4 | In progress | Fixed shadow judging; otherwise the same rules as v3 |
-| v5 | Planned; not built | Regular improvement reviews, including when a bot is idle |
+| PairedInterval | Required: the 95% confidence interval on the paired per-market difference must be entirely above zero | Not required |
+| Pass line | Required: total difference in P&L after fees must be at least the bot's own `pass_line` | Not required; bots are told to set it to 0 |
+| NoRegression | Not required | Required: mean per-market P&L may not fall by more than 0.01 on the judge's normalized scale, so a small decline can pass |
+| Maximum drawdown | Recorded only | Required: candidate maximum drawdown must be less than or equal to the incumbent's |
+| Worst day | Recorded only | Recorded only |
+| Deflated Sharpe ratio (DSR) | Warning only | Warning only |
+| Participation and trade count | Recorded only | Recorded only |
 
-## v1 — Fixed decision template
+The judge calculates all three statistical selectors for every proposal, but the verdict uses only the selector for the bot's label. P&L is normalized to a 0–1 scale before these tests, so the reported confidence intervals are not in dollars. For example, Codex's last promoted proposal had identical results to the incumbent and still received an interval of [−0.0100, +0.0100].
 
-v1 moved the experiment from CME /MBT futures to Kalshi. In the earlier futures runs, bots wrote whole strategies and two runs ended flat, so v1 limited both bots to tuning one shared, strategy-neutral template. A stricter alternative gate (version B) was dropped because it was considered too tight to allow trading.
+DSR is computed on the paired differences and adjusted for the number of trials. A warning is recorded when there are at least 5 trials and DSR is below 0.95; it does not block promotion.
 
-- **Environment:** Both bots used the same 14 settings: entry side, signal threshold, lookback, price band, entry offset, maximum spread, size, stops, take-profit, holding time and re-entry. Bots could not write code. No-trade settings were rejected, so both bots had to keep trading.
-- **Data:** Public Kalshi trade prints and 1-minute bid/ask candles for 2026. The bots saw blinded data: relative times and contract numbers, with dates and tickers hidden. A lookahead guard rejected future data, and the November–December holdout stayed locked until the end.
-- **Fills:** Decisions every 30 seconds; orders arrived after 1 second. Resting limits filled only when a trade printed strictly through the limit, up to the traded volume. Marketable limits could fill at the prevailing quote.
-- **Fees:** Kalshi taker fee of 0.07 × C × P × (1 − P), rounded up to the cent, plus a $0.02 per contract commission. Maker fills paid only the commission. Settlement was free. No margin.
-- **Sandbox:** Each bot ran in its own bubblewrap sandbox with no market-data mounts and no access to the other bot's data or output.
-- **Triggers:** One review per monthly training round, nine rounds in total, expanding from January through September 2026.
-- **Judging and promotion:** The bot proposed new settings and a one-line rationale, with up to two attempts if rejected. Old and new settings were replayed over January through the latest training month. The new settings were kept only if they returned more after fees. Settings were then frozen for the November–December holdout.
-- **Memory:** No separate postmortem or lesson store. Each round, the bot received its current settings, summary metrics and its last 80 trades.
+`participation_ok` is still calculated as fills per market of at least 0.5, and `trades_ok` as at least 25 trades, because the runner still passes the old configuration values. Neither affects promotion. The daily check also still writes a warning when the active strategy's rolling fill rate drops below 0.5.
 
-**Changes from previous version:** First Kalshi version. It replaced open-ended strategy writing with a fixed parameter template.
+The final evaluation, separate from shadow promotion, requires at least 5,000 fills, a positive 95% confidence interval on mean net P&L per trade, DSR of at least 0.95, at least three of four positive months, less than 50% of profit from the best five days, and positive P&L after an extra 1 cent of slippage per contract.
 
-**Result:** The starting template lost 94% in January. On the November–December holdout, Codex returned +0.02% on 41 trades and Gemini returned −12.49% on 1,372 trades. Because the gate only compared settings on training months already seen, losing less by trading less was often enough to win. Nine proposals per bot also gave little feedback.
+### Observed behavior so far (in progress)
 
-## v2 — Forward shadow testing with a parameter template
+**Snapshot as of Jan 1, 2027, 8:53 PM CT.** These are interim results.
 
-Between v1 and v2 there was an initial agent-rsi run that was also archived as invalid. That run compared promotion thresholds in the wrong units, did not show the models their own prior rollouts, judgments or memory, and resumed from checkpoints created under the faulty setup. v2 started clean with those problems fixed.
+| Bot | Markets done (of 11,491) | Paper cash | Return after fees | Max drawdown | Trade events | Postmortem calls | Active memory rules |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Codex | 3,500 | $4,856.43 | −2.87% | 2.87% | 4,730 | 2 | 6 |
+| Gemini | 800 | $4,649.43 | −7.01% | 7.02% | 5,750 | 4 | 12 |
 
-- **Environment:** agent-rsi, with Codex (gpt-6.3-astra, max effort; raised from medium before launch) and Gemini (gemini-helium-xhigh, xhigh effort). Maximum 10 contracts, no margin, and a harness daily loss stop of $250 that paused trading until the next day. Bots still tuned a fixed parameter template and short declarative rules, within limits on how much each change could move a setting.
-- **Data:** All KXBTC15M contracts from Sep 1 to Dec 31, 2026 (11,491 markets), replayed once in chronological order. Inputs were Kalshi trades and candles, guarded against lookahead. Each bot wrote its initial policy from a summary of August 2026 only. No v1 state was carried over.
-- **Fills:** Decisions every 30 seconds and 1-second latency. Resting orders filled only on non-block trades strictly through the limit, without reusing volume across orders. Marketable orders could fill at the quote as taker orders. Remaining positions settled at $1 or $0.
-- **Fees:** Same fee schedule as v1.
-- **Sandbox:** Separate processes and separate 0700 sandbox folders for each bot's account, memory, registry, logs and checkpoints. A path guard ran before every model call, and each call was a fresh model session. An isolation audit checked each new run. The bots ran as the same operating-system user.
-- **Triggers:** A postmortem ran at day end for markets that lost more than $50 individually, or on a harness fault. Separately, the bot could propose a candidate every two simulated days when a shadow slot was free.
-- **Judging and promotion:** Candidates were registered in a hash-chained registry with a prediction, a minimum improvement (pass line) and a worst case. Up to three candidates per bot ran alongside the incumbent on the next 500 identical markets. Improvement candidates needed a statistically significant gain in P&L after fees and had to meet their pass line; risk-reduction candidates needed no regression in P&L. Both also needed no worse maximum drawdown or worst day, at least 25 trades, and at least 0.5 fills per market.
-- **Memory:** Postmortems routed model lessons to memory rules, harness issues to recorded code guards, and algorithm issues to registered candidates only.
+All judgments so far (candidate vs incumbent over 500 markets):
 
-**Changes from v1:** Moved from monthly in-sample comparisons to a single forward replay, where each candidate is tested on markets that come after its registration. Added postmortems and separate memory. The intent was to stop rewarding strategies that only fit past training months and to give the bots more frequent feedback.
+| Proposal | Bot's label | P&L difference | Max drawdown | Worst day | Candidate fills | Verdict |
+|---|---|---:|---:|---:|---:|---|
+| codex 20260901_1 | improve | +$28.84 | 0.49% vs 1.08% | −$4.99 vs −$11.44 | 534 | Rejected |
+| codex 20260903_2 | improve | +$29.56 | 0.45% vs 1.04% | −$5.88 vs −$11.51 | 428 | Rejected |
+| codex 20260905_3 | improve | +$52.77 | 0.003% vs 1.07% | −$0.15 vs −$12.21 | 8 | Rejected |
+| codex 20260907_4 | cut_risk | +$23.20 | 0.38% vs 0.86% | −$4.38 vs −$12.21 | 514 | Promoted |
+| codex 20260913_7 | cut_risk | +$13.50 | 0.09% vs 0.36% | −$0.88 vs −$4.13 | 120 | Promoted |
+| codex 20260919_10 | cut_risk | +$4.25 | 0.007% vs 0.095% | −$0.16 vs −$1.16 | 8 | Promoted |
+| codex 20260925_13 | cut_risk | +$0.26 | 0.002% vs 0.008% | −$0.11 vs −$0.24 | 2 | Promoted |
+| codex 20261001_16 | cut_risk | +$0.00 | 0% vs 0% | $0 vs $0 | 0 | Promoted |
+| gemini 20260901_1 | improve | +$193.81 | 0.37% vs 4.22% | −$3.68 vs −$45.30 | 706 | Rejected |
+| gemini 20260903_2 | improve | +$210.33 | 0.11% vs 4.44% | −$1.51 vs −$45.30 | 76 | Rejected |
 
-**Result:** Stopped and archived as invalid. The per-market −$50 postmortem trigger never fired: the worst single-market losses were about $0.51 for Codex and $1.67 for Gemini. The final archived snapshot shows Codex at 6,700 markets with $4,592.12 (−8.16%) and Gemini at 600 markets with $5,035.23 (+0.70%). Neither bot ran a postmortem or saved a memory rule. Codex judged 33 periodic proposals and promoted 8, all of them risk-reduction candidates. These numbers are partial and do not count as experiment results.
+Some Codex proposals not listed here were discarded as stale when another candidate was promoted.
 
-## v3 — Bot-written strategies in a restricted sandbox
+- **Codex:** Its first three `improve` proposals were rejected even though all three beat the incumbent and met their own pass lines; each confidence interval included zero. Codex then switched to `cut_risk` and received five consecutive promotions. It converged to near-idle trading: its last recorded trade event was on simulated Oct 1, and its trade count stayed at 4,730 between the 8:44 PM and 8:53 PM CT snapshots while it advanced from 3,300 to 3,500 markets. Without further losses, it has had no loss postmortem beyond its first two. It still makes periodic proposals; its two most recent ones were labeled `improve` again but are no longer active shadow tests.
+- **Gemini:** Both judged proposals were labeled `improve` and rejected only because the lower bound of the 95% confidence interval was slightly below zero (−0.0063 and −0.0059 on the normalized scale). Both had far higher P&L and much lower risk than the incumbent, and both met their pass lines. Gemini keeps trading and triggering postmortems, and has saved 12 memory rules. It has two shadow tests in progress: `20260905_3` (`improve`, 308/500 markets, +$134.71) and `20260907_4` (`cut_risk`, 116/500 markets, +$50.58).
 
-- **Environment:** Same models, capital and Sep 1–Dec 31, 2026 window as v2. Each bot writes its own Python strategy exposing `decide(state)`, with optional fill and settlement hooks. Bots choose their own prices, entries and stops; there is no fixed buy price. Harness-imposed stops, take-profits and the daily loss halt were removed. Remaining limits: 10 contracts per order, 20 per market (including a combined limit for YES and NO), no short selling, and no negative cash.
-- **Data:** Kalshi contract data only. The Binance BTC spot feed was dropped at the experiment owner's request. Strategies see the strike, time left, completed bid/ask candles, the last 200 trade prints and up to 20 recently settled markets. The current market's result is hidden until settlement. Initial strategies still come from the August 2026 summary.
-- **Fills:** Every order is a resting limit order that becomes active after 1 second and fills only when a non-block trade prints strictly through its price. Partial fills are allowed, and trade volume is not reused across orders.
-- **Fees:** Same schedule. Fills are billed as maker orders: $0 Kalshi maker fee plus $0.02 per contract commission. Settlement is free.
-- **Sandbox:** Each bot keeps its own isolated account and memory. Strategy code is checked before loading and runs in a restricted subprocess with no network or file access; only `collections`, `math`, `numpy` and `statistics` can be imported. Calls are limited to 0.25 seconds of CPU time and 0.5 seconds of wall time. A security review closed the issues rated P0, P1 and P2, covering sandbox restrictions and causal execution, and the v3 suite had 112 tests. Later in the run, model calls were moved to empty temporary directories with tools disabled, reducing postmortem usage from about 1.7 million tokens to about 13,000.
-- **Triggers:** A postmortem runs at day end when cumulative net P&L since the last postmortem reaches −$50 or worse, or when a harness fault occurs. It reviews the losing markets since the previous postmortem and can register at most one algorithm candidate. The periodic proposal every two simulated days remained.
-- **Judging and promotion:** Candidates are registered before a 500-market side-by-side shadow test against the incumbent. The score is per-market P&L after fees. Improvement candidates need a 95% confidence interval on the difference entirely above zero and must meet their registered pass line. Risk-reduction candidates need to pass a no-regression test on P&L without increasing maximum drawdown. The participation floor and minimum trade count were removed from promotion and kept as reported statistics. When a candidate is promoted, remaining shadow tests against the old incumbent are discarded.
-- **Memory:** Same three-way routing as v2. Initially, a bug wrote a generic memory rule for each losing market that the postmortem prompt did not show in detail, producing 1,013 generic rules in total, 580 of them in a single postmortem. A mid-run fix limited memory to 3 deduplicated lessons per postmortem and 20 active rules; older rules are archived.
+### Known loophole: self-labeling
 
-The final evaluation of the active strategy requires at least 5,000 fills, a positive 95% confidence interval on mean net P&L per trade, a deflated Sharpe probability of at least 0.95, at least three of four positive months, limited concentration of profit in the best five days, and positive P&L after an extra 1 cent of slippage per contract.
+Because the bot chooses the label, it also chooses which test its proposal faces. The prompts show both sets of criteria, and each bot sees its recent judgments. Codex learned that `cut_risk` is the easy gate and relabeled its proposals after its `improve` proposals were rejected. It then got five straight `cut_risk` promotions. The last one, `prop_codex_20261001_16`, had results identical to the incumbent (+$0.00, 0% vs 0% drawdown, no fills) and still passed, because "drawdown ≤ incumbent" allows equal drawdown. Gemini labeled its proposals `improve` and received the strict test, even though its versions reduced drawdown and worst-day losses by much more than Codex's did. v5 item 1 closes this loophole by ignoring the self-label.
 
-**Changes from v2:** The per-market trigger missed accumulated small losses, so it became cumulative. The fixed template constrained what the bots could try, so they were allowed to work out their own strategies inside a sandbox. Participation and harness-imposed exits were removed so that promotion depended on P&L after fees and on the strategy's own risk management. Memory and model-call fixes were applied during the run to remove generic rules and reduce token use.
+**Takeaway:** The judge is too strict on `improve`, too loose on `cut_risk`, and gameable through self-labeling.
 
-**Result:** Codex completed all 11,491 markets and ended at $4,717.12 (−5.66%), paying $179.18 in fees. Monthly P&L was −$55.44 in September, −$75.50 in October, −$78.59 in November and −$72.25 in December. Codex ran 5 postmortems, saved 9 lessons and registered 7 proposals. **None of the proposals was judged.** A bug introduced in commit `d9a2833` compared proposal IDs with shadow-test objects, so every completed shadow test was skipped; 3 proposals finished their shadow tests and 4 remained queued. Codex therefore used its initial policy for the whole window. Gemini did not trade in this run. v3 is invalid as a learning test and is kept only as a no-learning baseline.
+## v5 (planned, not built)
 
-## v4 — Judging fix (in progress)
+v4 will finish under its current rules. Exact thresholds for the following changes have not been set.
 
-- **Environment, data, fills, fees, sandbox:** Unchanged from the end of v3. Each bot started fresh with $5,000, empty memory and a new initial policy from the August 2026 summary.
-- **Triggers:** Unchanged. Postmortems at cumulative −$50 or on a harness fault, plus periodic proposals every two simulated days if a shadow slot is free.
-- **Judging and promotion:** Same promotion criteria as v3. Commit `ce9b141` fixed the comparison so completed shadow tests are judged, fixed an error in cleanup after promotion, and added an end-to-end regression test using the real judge. A dry check before launch confirmed that both rejection and promotion work: one test candidate was rejected and another was promoted.
-- **Memory:** Unchanged; 3 lessons per postmortem and 20 active rules.
+1. **Ignore the self-label.** Every proposal goes through both the improvement test and the risk-reduction test, regardless of how the bot labels it.
+2. **Loosen the improvement test.** Use about 80% confidence instead of 95%, and automatically promote a candidate when its P&L is better and its risk is clearly lower.
+3. **Tighten the risk-reduction test.** Require a meaningful drop in maximum drawdown, not an equal or negligible change, and do not promote a candidate that stops trading entirely.
+4. **Add regular reviews.** Run an improvement review every ~500 markets regardless of P&L. Add an idle trigger when a bot makes very few trades or its P&L stays flat; this prompts a review and does not force trading.
+5. **Improve execution and risk checks.** Add stricter fill and adverse-selection checks, fee-aware promotion gates, and clearer risk limits.
+6. **Review `participation_ok`.** Check why it is still computed after the participation rule was dropped, and decide whether to remove it or keep it explicitly as a diagnostic.
 
-**Changes from v3:** Only the judging fix and its verification. A fresh run was started instead of continuing v3, because v3 had run four months without judging any candidate.
+## History: v1–v3
 
-**Result (in progress):** Codex started trading on Jan 1, 2027 at about 6:21 PM CT. Gemini joined at 7:53 PM CT after its usage quota reset. Snapshot below: **Jan 1, 2027, 8:44 PM CT.**
-
-| Bot | Markets done (of 11,491) | Paper cash | Return after fees | Trade events | Postmortem calls | Active memory rules |
-|---|---:|---:|---:|---:|---:|---:|
-| Codex | 3,300 | $4,856.43 | −2.87% | 4,730 | 2 | 6 |
-| Gemini | 600 | $4,741.41 | −5.17% | 4,357 | 3 | 9 |
-
-Judging now works. Codex's first three improvement candidates beat the incumbent by +$28.84, +$29.56 and +$52.77, but all three were rejected because their 95% confidence intervals included zero. At 7:17 PM CT, `prop_codex_20260907_4` became the first promotion: a risk-reduction candidate that gained $23.20 over the incumbent and lowered maximum drawdown from 0.86% to 0.38%. Codex has since promoted three more risk-reduction candidates (+$13.50, +$4.25 and +$0.26 versus the incumbent), for 4 promotions and 3 rejections in total.
-
-Codex converged to a near-idle strategy, making about 56 trades over 800 markets. With few trades it accumulates little loss, so loss postmortems no longer fire. Its periodic proposals continue, but the two in shadow testing both show a $0.00 difference so far. Gemini trades aggressively and keeps triggering postmortems. In its first 5 simulated days it saved 9 memory rules and put 3 proposals into shadow testing. All three of those Gemini proposals are ahead of its incumbent so far, but none has reached 500 markets. The same rules have therefore produced repeated testing in one bot and very little new learning in the other.
-
-## v5 — Planned, not built
-
-v4 will finish under its current rules. The following changes are planned for v5; exact thresholds have not been set.
-
-- **Scheduled improvement reviews:** Review each bot every ~500 markets regardless of P&L, so a flat or idle strategy still gets new ideas tested.
-- **Idle trigger:** Very few trades or flat P&L over a stretch of markets prompts a review to look for an edge. This is a prompt only; bots are not forced to trade.
-- **Fills and adverse selection:** Stricter checks on simulated fills and on one-sided fills that leave the bot holding the losing side.
-- **Promotion:** Fee-aware promotion gates, so candidates must clear trading costs.
-- **Risk limits:** Clearer limits on how much risk a strategy can take.
-- **Result:** None yet.
+- **v1 (version A):** Both bots tuned a fixed 14-setting template once a month. New settings were kept if they returned more over the same training months. Bots ran in separate bubblewrap sandboxes and saw blinded data. On the November–December 2026 holdout, Codex returned +0.02% on 41 trades and Gemini −12.49% on 1,372 trades; the in-sample gate rewarded trading less.
+- **v2:** Moved to a single forward replay of Sep–Dec 2026 with paired 500-market shadow tests, while keeping a parameter template. Promotion also required at least 0.5 fills per market and 25 trades. An initial agent-rsi run was discarded because of judging-unit and missing-context bugs. v2 itself was stopped and archived as invalid: postmortems triggered only on a single-market loss above $50, which never happened, so neither bot ran a postmortem. Codex still made periodic proposals and promoted 8 risk-reduction candidates.
+- **v3:** Bots wrote their own Python strategies in a restricted subprocess sandbox, using Kalshi contract data only after the Binance BTC spot feed was removed. Postmortems changed to the cumulative −$50 trigger, and the participation and harness-imposed exit rules were removed. A security review fixed P0–P2 issues. During the run, memory was capped after a bug produced 1,013 generic rules, and model calls were isolated, cutting postmortem usage from about 1.7 million tokens to about 13,000. Codex ended at $4,717.12 (−5.66%) with $179.18 in fees; Gemini did not trade. A runner bug from commit `d9a2833` meant none of Codex's 7 proposals was judged, so v3 is invalid as a learning test and is kept as a no-learning baseline.
