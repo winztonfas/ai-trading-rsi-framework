@@ -1,10 +1,10 @@
 # Bounded recursive self-improvement for trading systems — a 3-layer reference architecture, risk audit, and synthetic demo
 
-## Currently running: v4
+## Currently running: v4 closed; v5 built and awaiting launch
 
-**v4** is running as of Jan 1, 2027, 8:59 PM CT. Codex is near idle at −2.87% (3,700 markets); Gemini is still trading and learning at −8.87% (1,000 markets).
+**v4** is closed (Codex −2.87% at 4,100 markets; Gemini −10.18% at 2,204 markets; both bots gamed the `cut_risk` self-label). **v5** is built and tested (164 tests passing + clean Sep 1–3 smoke test) and awaiting launch pending review.
 
-[Live trading page](https://rsi-agent-loop.apps.grok.bot) · [Harness changelog index](HARNESS_CHANGELOG.md) · [v4 details](versions/v4.md) · [What we're improving next](versions/v5-planned.md)
+[Live trading page](https://rsi-agent-loop.apps.grok.bot) · [Harness changelog index](HARNESS_CHANGELOG.md) · [v4 final log](versions/v4.md) · [v5 spec & verification](versions/v5.md)
 
 > **Independent reference study · Zi (Winston) Wang**
 > A research skeleton modeling how disciplined, automated iteration can be separated from research decisions and live
@@ -19,7 +19,7 @@
 | Read | Link |
 |---|---|
 | **Original sources & attribution** (upstream repos and videos studied) | [`#original-sources`](#original-sources--attribution) |
-| Kalshi KXBTC15M paper-trading harness changelog (current v4, planned v5 and history) | [`HARNESS_CHANGELOG.md`](HARNESS_CHANGELOG.md) |
+| Kalshi KXBTC15M paper-trading harness changelog (v4 closed, v5 built, and history) | [`HARNESS_CHANGELOG.md`](HARNESS_CHANGELOG.md) |
 | Live Kalshi paper-trading run (public, updates live) | [`rsi-agent-loop.apps.grok.bot`](https://rsi-agent-loop.apps.grok.bot) |
 | Risk & pitfalls audit (6 failure modes, benchmark lessons, gate bugs) | [`docs/RISK_AND_PITFALLS.md`](docs/RISK_AND_PITFALLS.md) |
 | Runnable end-to-end demo (all three layers on synthetic data) | [`examples/run_demo.py`](examples/run_demo.py) |
