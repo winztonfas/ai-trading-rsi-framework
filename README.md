@@ -18,9 +18,9 @@
 
 | Read | Link |
 |---|---|
-| **Original sources & attribution** (upstream repos and videos studied) | [Original sources & attribution](#original-sources--attribution) |
+| **Original sources & attribution** (upstream repos and videos studied) | [`#original-sources`](#original-sources--attribution) |
 | Kalshi KXBTC15M paper-trading harness changelog (current v4, planned v5 and history) | [`HARNESS_CHANGELOG.md`](HARNESS_CHANGELOG.md) |
-| Live Kalshi paper-trading run (public, updates live) | [rsi-agent-loop](https://rsi-agent-loop.apps.grok.bot) |
+| Live Kalshi paper-trading run (public, updates live) | [`rsi-agent-loop.apps.grok.bot`](https://rsi-agent-loop.apps.grok.bot) |
 | Risk & pitfalls audit (6 failure modes, benchmark lessons, gate bugs) | [`docs/RISK_AND_PITFALLS.md`](docs/RISK_AND_PITFALLS.md) |
 | Runnable end-to-end demo (all three layers on synthetic data) | [`examples/run_demo.py`](examples/run_demo.py) |
 | Source package (stdlib-only Python 3.10+) | [`src/rsi_framework/`](src/rsi_framework/) |
