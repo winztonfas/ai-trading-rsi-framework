@@ -1,5 +1,11 @@
 # Bounded recursive self-improvement for trading systems — a 3-layer reference architecture, risk audit, and synthetic demo
 
+## Currently running: v4
+
+**v4** is running as of Jan 1, 2027, 8:59 PM CT. Codex is near idle at −2.87% (3,700 markets); Gemini is still trading and learning at −8.87% (1,000 markets).
+
+[Live trading page](https://rsi-agent-loop.apps.grok.bot) · [Harness changelog index](HARNESS_CHANGELOG.md) · [v4 details](versions/v4.md) · [What we're improving next](versions/v5-planned.md)
+
 > **Independent reference study · Zi (Winston) Wang**
 > A research skeleton modeling how disciplined, automated iteration can be separated from research decisions and live
 > risk controls.
